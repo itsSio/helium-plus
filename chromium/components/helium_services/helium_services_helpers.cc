@@ -28,7 +28,8 @@ namespace helium {
 #endif
 
 #if defined(UPDATES_SUPPORTED)
-constexpr std::string_view kUpdateBaseUrl = "https://updates.helium.computer/";
+constexpr std::string_view kUpdateBaseUrl =
+    "https://raw.githubusercontent.com/itsSio/helium-plus-windows/updates/";
 constexpr const char kUpdatePath[] =
 #if BUILDFLAG(IS_MAC)
     "mac/appcast-" CPU_ARCH_STR ".xml";

@@ -40,7 +40,8 @@ constexpr int kRevealTriggerThickness = 6;
 constexpr int kDragRevealTriggerThickness = 16;
 constexpr int kChromeHoverLeeway = 8;
 constexpr base::TimeDelta kRevealAnimationDuration = base::Milliseconds(200);
-constexpr base::TimeDelta kCursorExitGracePeriod = base::Milliseconds(3000);
+constexpr base::TimeDelta kRevealHoverDelay = base::Milliseconds(140);
+constexpr base::TimeDelta kCursorExitGracePeriod = base::Milliseconds(250);
 constexpr base::TimeDelta kHoverExitGracePeriod = base::Milliseconds(150);
 
 }  // namespace
@@ -96,6 +97,8 @@ void ZenModeController::AddedToWidget(AppMenuControl* app_menu) {
 }
 
 void ZenModeController::RemovedFromWidget() {
+  reveal_delay_timer_.Stop();
+  cursor_exit_timer_.Stop();
   event_monitor_.reset();
   app_menu_control_observation_.Reset();
   tab_dragging_subscription_ = {};
@@ -117,6 +120,7 @@ void ZenModeController::OnFullscreenStateChanged() {
 }
 
 void ZenModeController::OnWindowDeactivated() {
+  reveal_delay_timer_.Stop();
   UpdateReveal(/*reveal_top=*/false, /*reveal_side=*/false);
 }
 
@@ -367,6 +371,7 @@ void ZenModeController::UpdateRevealFromCursor() {
   hover_bounds.Outset(gfx::Outsets::VH(0, kRevealTriggerThickness));
   if (!GetCursorLocationInBrowserView(&cursor) ||
       !hover_bounds.Contains(cursor)) {
+    reveal_delay_timer_.Stop();
     last_cursor_.reset();
     StartCollapseTimer(kCursorExitGracePeriod);
     return;
@@ -376,7 +381,8 @@ void ZenModeController::UpdateRevealFromCursor() {
 }
 
 void ZenModeController::UpdateRevealForPoint(const gfx::Point& point,
-                                             int trigger_thickness) {
+                                             int trigger_thickness,
+                                             bool immediate) {
   if (!enabled_) {
     return;
   }
@@ -400,17 +406,52 @@ void ZenModeController::UpdateRevealForPoint(const gfx::Point& point,
   // Defer the collapse briefly so quick excursions don't cause the
   // chrome to snap closed.
   if (!reveal_top && !reveal_side) {
+    reveal_delay_timer_.Stop();
     StartCollapseTimer(kHoverExitGracePeriod);
     return;
   }
 
   cursor_exit_timer_.Stop();
+
+  // Require a brief hover dwell before popping hidden chrome out so fast
+  // cursor swipes across monitors don't accidentally reveal the sidebar/bar.
+  const bool wants_new_top = reveal_top && !top_chrome_animation_.IsShowing();
+  const bool wants_new_side =
+      reveal_side && !side_chrome_animation_.IsShowing();
+  if (!immediate && (wants_new_top || wants_new_side)) {
+    if (!reveal_delay_timer_.IsRunning()) {
+      reveal_delay_timer_.Start(
+          FROM_HERE, kRevealHoverDelay,
+          base::BindOnce(&ZenModeController::OnHoverRevealDelayElapsed,
+                         base::Unretained(this)));
+    }
+    return;
+  }
+
+  reveal_delay_timer_.Stop();
   UpdateReveal(reveal_top, reveal_side);
+}
+
+void ZenModeController::OnHoverRevealDelayElapsed() {
+  if (!enabled_ || reveal_paused_) {
+    return;
+  }
+
+  gfx::Point cursor;
+  gfx::Rect hover_bounds = view_->GetLocalBounds();
+  hover_bounds.Outset(gfx::Outsets::VH(0, kRevealTriggerThickness));
+  if (!GetCursorLocationInBrowserView(&cursor) ||
+      !hover_bounds.Contains(cursor)) {
+    last_cursor_.reset();
+    return;
+  }
+
+  UpdateRevealForPoint(cursor, kRevealTriggerThickness, /*immediate=*/true);
 }
 
 void ZenModeController::UpdateRevealForDrag(const gfx::Point& point) {
   // The window edges don't get drag events, so drags use a wider trigger.
-  UpdateRevealForPoint(point, kDragRevealTriggerThickness);
+  UpdateRevealForPoint(point, kDragRevealTriggerThickness, /*immediate=*/true);
 }
 
 void ZenModeController::OnDragExited() {
@@ -535,6 +576,7 @@ void ZenModeController::RevealTopChromeImmediately() {
     return;
   }
 
+  reveal_delay_timer_.Stop();
   top_chrome_animation_.Reset(1);
   UpdateTopChromeLayout();
   view_->DeprecatedLayoutImmediately();
@@ -733,6 +775,7 @@ void ZenModeController::OnEvent(const ui::Event& event) {
       UpdateRevealFromCursor();
       return;
     }
+    reveal_delay_timer_.Stop();
     last_cursor_.reset();
     StartCollapseTimer(kCursorExitGracePeriod);
     return;

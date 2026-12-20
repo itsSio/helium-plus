@@ -91,7 +91,10 @@ class ZenModeController : public ui::EventObserver,
   void StartCollapseTimer(base::TimeDelta delay);
   bool IsLeavingSideGap(const gfx::Point& previous_point,
                         const gfx::Point& point) const;
-  void UpdateRevealForPoint(const gfx::Point& point, int trigger_thickness);
+  void UpdateRevealForPoint(const gfx::Point& point,
+                            int trigger_thickness,
+                            bool immediate = false);
+  void OnHoverRevealDelayElapsed();
   void UpdateReveal(bool reveal_top, bool reveal_side);
   bool IsPointInTopTrigger(const gfx::Point& point, int thickness) const;
   bool IsPointInSideTrigger(const gfx::Point& point, int thickness) const;
@@ -112,6 +115,7 @@ class ZenModeController : public ui::EventObserver,
   gfx::SlideAnimation top_chrome_animation_;
   gfx::SlideAnimation side_chrome_animation_;
   base::OneShotTimer cursor_exit_timer_;
+  base::OneShotTimer reveal_delay_timer_;
   std::optional<gfx::Point> last_cursor_;
   bool enabled_ = false;
   bool reveal_paused_ = false;

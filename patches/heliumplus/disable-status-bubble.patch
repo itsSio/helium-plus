@@ -1,0 +1,81 @@
+--- a/chrome/browser/ui/views/status_bubble_views.cc
++++ b/chrome/browser/ui/views/status_bubble_views.cc
+@@ -792,73 +792,11 @@
+ }
+ 
+ void StatusBubbleViews::SetURL(const GURL& url) {
+-  url_ = url;
+-  if (size_.IsEmpty()) {
+-    return;  // We have no bounds, don't attempt to show the popup.
+-  }
+-
+-  if (url.is_empty() && status_text_.empty() && !popup_) {
+-    return;
+-  }
+-
+-  InitPopup();
+-
+-  // If we want to clear a displayed URL but there is a status still to
+-  // display, display that status instead.
+-  if (url.is_empty() && !status_text_.empty()) {
+-    url_text_ = std::u16string();
+-    if (IsFrameVisible()) {
+-      view_->AnimateForText(status_text_);
+-    }
+-    return;
+-  }
+-
+-  // Set Elided Text corresponding to the GURL object.
+-  int text_width = static_cast<int>(
+-      size_.width() - (kBubblePaintMargin + kTextHorizPadding) * 2 - 1);
+-  url_text_ = url_formatter::ElideUrl(url, GetFont(), text_width);
+-
+-  // Get the width of the URL if the bubble width is the maximum size.
+-  std::u16string full_size_elided_url =
+-      url_formatter::ElideUrl(url, GetFont(), GetMaxStatusBubbleWidth());
+-  int url_width = GetWidthForURL(full_size_elided_url);
+-
+-  // Get the width for the url if it is unexpanded.
+-  int unexpanded_width = std::min(url_width, GetStandardStatusBubbleWidth());
+-
+-  // Reset expansion state only when bubble is completely hidden.
+-  if (view_->GetState() == StatusView::BubbleState::kHidden) {
+-    is_expanded_ = false;
+-    url_text_ = url_formatter::ElideUrl(url, GetFont(), unexpanded_width);
+-    SetBubbleWidth(unexpanded_width);
+-  }
+-
+-  if (IsFrameVisible()) {
+-    // If bubble is not expanded & not empty, make it fit properly in the
+-    // unexpanded bubble
+-    if (!is_expanded_ & !url.is_empty()) {
+-      url_text_ = url_formatter::ElideUrl(url, GetFont(), unexpanded_width);
+-      SetBubbleWidth(unexpanded_width);
+-    }
+-
+-    CancelExpandTimer();
+-
+-    // If bubble is already in expanded state, shift to adjust to new text
+-    // size (shrinking or expanding). Otherwise delay.
+-    if (is_expanded_ && !url.is_empty()) {
+-      ExpandBubble();
+-    } else if (url_formatter::FormatUrl(url).length() > url_text_.length()) {
+-      task_runner_->PostDelayedTask(
+-          FROM_HERE,
+-          base::BindOnce(&StatusBubbleViews::ExpandBubble,
+-                         expand_timer_factory_.GetWeakPtr()),
+-          base::Milliseconds(kExpandHoverDelayMS));
+-    }
+-    // An URL is always treated as a left-to-right string. On right-to-left UIs
+-    // we need to explicitly mark the URL as LTR to make sure it is displayed
+-    // correctly.
+-    view_->AnimateForText(
+-        base::i18n::GetDisplayStringInLTRDirectionality(url_text_));
++  // HeliumPlus: suppress bottom-left URL hover status bubble (Zen mod parity).
++  url_ = GURL();
++  url_text_ = std::u16string();
++  if (status_text_.empty() && view_) {
++    view_->HideInstantly();
+   }
+ }
+ 

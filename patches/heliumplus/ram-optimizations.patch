@@ -1,0 +1,22 @@
+--- a/components/performance_manager/public/user_tuning/prefs.h
++++ b/components/performance_manager/public/user_tuning/prefs.h
+@@ -38,7 +38,7 @@
+ inline constexpr char kMemorySaverModeTimeBeforeDiscardInMinutes[] =
+     "performance_tuning.high_efficiency_mode.time_before_discard_in_minutes";
+ 
+-constexpr int kDefaultMemorySaverModeTimeBeforeDiscardInMinutes = 120;
++constexpr int kDefaultMemorySaverModeTimeBeforeDiscardInMinutes = 15;
+ 
+ enum class MemorySaverModeAggressiveness {
+   kConservative = 0,
+--- a/components/performance_manager/user_tuning/prefs.cc
++++ b/components/performance_manager/user_tuning/prefs.cc
+@@ -35,7 +35,7 @@
+       kMemorySaverModeState, static_cast<int>(MemorySaverModeState::kEnabled));
+   registry->RegisterIntegerPref(
+       kMemorySaverModeAggressiveness,
+-      static_cast<int>(MemorySaverModeAggressiveness::kMedium));
++      static_cast<int>(MemorySaverModeAggressiveness::kAggressive));
+   registry->RegisterIntegerPref(
+       kBatterySaverModeState,
+       static_cast<int>(BatterySaverModeState::kEnabledBelowThreshold));
