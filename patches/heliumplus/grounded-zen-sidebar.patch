@@ -27,7 +27,7 @@ index 7442624..17866a8 100644
 -                    1.0f - state.top_chrome_ratio) +
 -        ScaleExtent(revealed_top_padding, state.top_chrome_ratio);
 -  }
-+  state.vertical_tab_strip_padding = 0;
++  state.vertical_tab_strip_padding = kZenModeVTSPadding;
 +  state.vertical_tab_strip_top_padding = 0;
    return state;
  }
