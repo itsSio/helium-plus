@@ -88,19 +88,20 @@ class ZenModeController : public ui::EventObserver,
   void UpdatePinnedChromeLayout();
   void UpdateTopChromeLayout();
   void UpdateEventMonitor(bool enabled);
-  void StartCollapseTimer(base::TimeDelta delay);
   bool IsLeavingSideGap(const gfx::Point& previous_point,
                         const gfx::Point& point) const;
   void UpdateRevealForPoint(const gfx::Point& point,
                             int trigger_thickness,
                             bool immediate = false);
-  void OnHoverRevealDelayElapsed();
+  void OnSideRevealDelayElapsed();
+  void CancelPendingSideReveal();
   void UpdateReveal(bool reveal_top, bool reveal_side);
   bool IsPointInTopTrigger(const gfx::Point& point, int thickness) const;
   bool IsPointInSideTrigger(const gfx::Point& point, int thickness) const;
   bool IsSidebarOnRight() const;
   bool IsPointInTopChromeBounds(const gfx::Point& point) const;
   bool IsPointInSideChromeBounds(const gfx::Point& point) const;
+  bool IsPointInActualSideChromeBounds(const gfx::Point& point) const;
   bool HasOpenBubbleFromTopContainer() const;
   bool GetCursorLocationInBrowserView(gfx::Point* cursor_location) const;
 
@@ -114,9 +115,10 @@ class ZenModeController : public ui::EventObserver,
   bool uncollapsed_tab_strip_ = false;
   gfx::SlideAnimation top_chrome_animation_;
   gfx::SlideAnimation side_chrome_animation_;
-  base::OneShotTimer cursor_exit_timer_;
-  base::OneShotTimer reveal_delay_timer_;
+  base::OneShotTimer side_reveal_delay_timer_;
+  std::optional<gfx::Point> side_dwell_anchor_;
   std::optional<gfx::Point> last_cursor_;
+  bool suppress_side_reveal_from_gap_ = false;
   bool enabled_ = false;
   bool reveal_paused_ = false;
 };

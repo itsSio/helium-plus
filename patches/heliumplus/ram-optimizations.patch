@@ -5,7 +5,7 @@
      "performance_tuning.high_efficiency_mode.time_before_discard_in_minutes";
  
 -constexpr int kDefaultMemorySaverModeTimeBeforeDiscardInMinutes = 120;
-+constexpr int kDefaultMemorySaverModeTimeBeforeDiscardInMinutes = 15;
++constexpr int kDefaultMemorySaverModeTimeBeforeDiscardInMinutes = 3;
  
  enum class MemorySaverModeAggressiveness {
    kConservative = 0,

@@ -1,0 +1,109 @@
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index 7442624..17866a8 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -79,7 +79,7 @@ constexpr int kVerticalTabsGrabHandleSize = 40;
+ // against the frame controls when it is the top-most row.
+ constexpr int kTopToolbarExclusion = 10;
+ 
+-constexpr int kZenModeVTSPadding = 8;
++constexpr int kZenModeVTSPadding = 0;
+ 
+ struct ZenModeLayoutState : ZenModeState {
+   bool floating_vertical_tab_strip = false;
+@@ -139,18 +139,8 @@ ZenModeLayoutState GetZenModeLayoutState(
+     return state;
+   }
+ 
+-  state.vertical_tab_strip_padding = kZenModeVTSPadding;
+-  const int revealed_top_padding =
+-      std::max(0, GetGenericFrameRadius() -
+-                      GetLayoutConstant(LayoutConstant::kHeliumBasePadding));
+-  if (state.top_pinned) {
+-    state.vertical_tab_strip_top_padding = revealed_top_padding;
+-  } else {
+-    state.vertical_tab_strip_top_padding =
+-        ScaleExtent(state.vertical_tab_strip_padding,
+-                    1.0f - state.top_chrome_ratio) +
+-        ScaleExtent(revealed_top_padding, state.top_chrome_ratio);
+-  }
++  state.vertical_tab_strip_padding = 0;
++  state.vertical_tab_strip_top_padding = 0;
+   return state;
+ }
+ 
+@@ -1591,7 +1581,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     FloatingStyle floating_style = FloatingStyle::kNone;
+     int floating_corner_radius = GetGenericFrameRadius();
+     if (zen.floating_vertical_tab_strip) {
+-      floating_style = FloatingStyle::kDetached;
++      floating_style = vertical_right_aligned ? FloatingStyle::kAttachedTrailing
++                                              : FloatingStyle::kAttachedLeading;
+     } else if (vertical_tab_strip_animation.expand_on_hover_width > 0.0) {
+       floating_style = vertical_right_aligned ? FloatingStyle::kAttachedTrailing
+                                               : FloatingStyle::kAttachedLeading;
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index fbe6d06..eac67b1 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -380,17 +380,22 @@ void VerticalTabStripRegionView::SetFloatingStyleForLayout(FloatingStyle style,
+ 
+     // An attached tab strip keeps the side along the window edge square, and
+     // below the toolbar its top joins it like the unexpanded strip does.
+-    const bool round_top = style == FloatingStyle::kDetached || !below_toolbar;
++    const bool is_detached = style == FloatingStyle::kDetached;
++    const bool round_top = is_detached || !below_toolbar;
+     const bool round_leading = style != FloatingStyle::kAttachedLeading;
+     const bool round_trailing = style != FloatingStyle::kAttachedTrailing;
+     if (round_leading) {
+-      corners[CornerOrientation::kBottomLeading] = rounded_corner;
++      if (is_detached) {
++        corners[CornerOrientation::kBottomLeading] = rounded_corner;
++      }
+       if (round_top) {
+         corners[CornerOrientation::kTopLeading] = rounded_corner;
+       }
+     }
+     if (round_trailing) {
+-      corners[CornerOrientation::kBottomTrailing] = rounded_corner;
++      if (is_detached) {
++        corners[CornerOrientation::kBottomTrailing] = rounded_corner;
++      }
+       if (round_top) {
+         corners[CornerOrientation::kTopTrailing] = rounded_corner;
+       }
+@@ -399,7 +404,7 @@ void VerticalTabStripRegionView::SetFloatingStyleForLayout(FloatingStyle style,
+     outline.color.color = kColorToolbarContentAreaSeparator;
+     outline.top = round_top;
+     outline.leading = round_leading;
+-    outline.bottom = true;
++    outline.bottom = is_detached;
+     outline.trailing = round_trailing;
+   }
+ 
+diff --git a/chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.cc b/chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.cc
+index c42ee93..2f933a2 100644
+--- a/chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.cc
++++ b/chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.cc
+@@ -237,7 +237,7 @@ RoundedOmniboxResultsFrame::RoundedOmniboxResultsFrame(
+     LocationBar* location_bar,
+     bool forward_mouse_events)
+     : contents_(contents), forward_mouse_events_(forward_mouse_events) {
+-  const int corner_radius = 12;
++  const int corner_radius = 8;
+   auto* webui_content = GetOmniboxPopupWebUIBaseContent();
+   // When the page paints the popup's shadow, this frame must not paint a
+   // background, rounded corners or a shadow: the renderer draws all of them,
+diff --git a/chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.h b/chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.h
+index 98db2f7..5dce6ee 100644
+--- a/chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.h
++++ b/chrome/browser/ui/views/omnibox/rounded_omnibox_results_frame.h
+@@ -54,7 +54,7 @@ class RoundedOmniboxResultsFrame : public views::View {
+ 
+   void SetCutoutVisibility(bool visible);
+ 
+-  static constexpr int kDefaultElevation = 8;
++  static constexpr int kDefaultElevation = 2;
+ 
+   // Updates whether mouse events should be forwarded to the underlying
+   // location bar.

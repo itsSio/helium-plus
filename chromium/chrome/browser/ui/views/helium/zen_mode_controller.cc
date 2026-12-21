@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/views/helium/zen_mode_controller.h"
 
 #include "base/i18n/rtl.h"
+#include <cstdlib>
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/animation/browser_animation_controller.h"
@@ -36,13 +37,12 @@
 #endif
 
 namespace {
-constexpr int kRevealTriggerThickness = 6;
+constexpr int kRevealTriggerThickness = 4;
 constexpr int kDragRevealTriggerThickness = 16;
 constexpr int kChromeHoverLeeway = 8;
+constexpr int kSideDwellMaxMovementPx = 24;
 constexpr base::TimeDelta kRevealAnimationDuration = base::Milliseconds(200);
-constexpr base::TimeDelta kRevealHoverDelay = base::Milliseconds(140);
-constexpr base::TimeDelta kCursorExitGracePeriod = base::Milliseconds(250);
-constexpr base::TimeDelta kHoverExitGracePeriod = base::Milliseconds(150);
+constexpr base::TimeDelta kSideRevealDwellDelay = base::Milliseconds(160);
 
 }  // namespace
 
@@ -97,30 +97,35 @@ void ZenModeController::AddedToWidget(AppMenuControl* app_menu) {
 }
 
 void ZenModeController::RemovedFromWidget() {
-  reveal_delay_timer_.Stop();
-  cursor_exit_timer_.Stop();
+  CancelPendingSideReveal();
   event_monitor_.reset();
   app_menu_control_observation_.Reset();
   tab_dragging_subscription_ = {};
+  last_cursor_.reset();
+  suppress_side_reveal_from_gap_ = false;
 }
 
 void ZenModeController::OnFullscreenStateChanging() {
 #if BUILDFLAG(IS_MAC)
   reveal_paused_ = true;
-  cursor_exit_timer_.Stop();
+  CancelPendingSideReveal();
 #endif
 }
 
 void ZenModeController::OnFullscreenStateChanged() {
 #if BUILDFLAG(IS_MAC)
   reveal_paused_ = false;
+  CancelPendingSideReveal();
   last_cursor_.reset();
+  suppress_side_reveal_from_gap_ = false;
 #endif
   UpdateState();
 }
 
 void ZenModeController::OnWindowDeactivated() {
-  reveal_delay_timer_.Stop();
+  CancelPendingSideReveal();
+  last_cursor_.reset();
+  suppress_side_reveal_from_gap_ = false;
   UpdateReveal(/*reveal_top=*/false, /*reveal_side=*/false);
 }
 
@@ -179,6 +184,8 @@ void ZenModeController::OnSideChromePinnedPrefChanged() {
     return;
   }
 
+  CancelPendingSideReveal();
+  suppress_side_reveal_from_gap_ = false;
   UpdateTabStripCollapse();
   if (IsSideChromePinned()) {
     side_chrome_animation_.Reset(1);
@@ -296,6 +303,9 @@ void ZenModeController::UpdateState() {
   UpdateCollapseButtonVisibility();
 
   if (!enabled_) {
+    CancelPendingSideReveal();
+    last_cursor_.reset();
+    suppress_side_reveal_from_gap_ = false;
     if (auto* frame_view = view_->GetFrameView()) {
       frame_view->SetCaptionButtonsOpacity(1.0f);
     }
@@ -327,17 +337,6 @@ void ZenModeController::UpdateEventMonitor(bool enabled) {
   }
 }
 
-void ZenModeController::StartCollapseTimer(base::TimeDelta delay) {
-  if (reveal_paused_ || cursor_exit_timer_.IsRunning()) {
-    return;
-  }
-
-  cursor_exit_timer_.Start(
-      FROM_HERE, delay,
-      base::BindOnce(&ZenModeController::UpdateReveal, base::Unretained(this),
-                     /*reveal_top=*/false, /*reveal_side=*/false));
-}
-
 bool ZenModeController::IsLeavingSideGap(const gfx::Point& previous_point,
                                          const gfx::Point& point) const {
   if (!side_chrome_animation_.IsShowing() || IsSideChromePinned() ||
@@ -364,20 +363,39 @@ void ZenModeController::UpdateRevealFromCursor() {
   }
 
   gfx::Point cursor;
-  // When the cursor leaves the window, start a timer before collapsing.
-  // Brief cursor excursions outside the window shouldn't collapse
-  // the chrome.
-  gfx::Rect hover_bounds = view_->GetLocalBounds();
-  hover_bounds.Outset(gfx::Outsets::VH(0, kRevealTriggerThickness));
   if (!GetCursorLocationInBrowserView(&cursor) ||
-      !hover_bounds.Contains(cursor)) {
-    reveal_delay_timer_.Stop();
+      !view_->GetLocalBounds().Contains(cursor)) {
+    CancelPendingSideReveal();
     last_cursor_.reset();
-    StartCollapseTimer(kCursorExitGracePeriod);
+    suppress_side_reveal_from_gap_ = false;
+    UpdateReveal(/*reveal_top=*/false, /*reveal_side=*/false);
     return;
   }
 
   UpdateRevealForPoint(cursor, kRevealTriggerThickness);
+}
+
+void ZenModeController::CancelPendingSideReveal() {
+  side_reveal_delay_timer_.Stop();
+  side_dwell_anchor_.reset();
+}
+
+void ZenModeController::OnSideRevealDelayElapsed() {
+  side_dwell_anchor_.reset();
+  if (!enabled_ || reveal_paused_) {
+    return;
+  }
+
+  gfx::Point cursor;
+  if (!GetCursorLocationInBrowserView(&cursor) ||
+      !view_->GetLocalBounds().Contains(cursor) ||
+      !IsPointInSideTrigger(cursor, kRevealTriggerThickness) ||
+      IsPointInTopTrigger(cursor, kRevealTriggerThickness) ||
+      IsPointInTopChromeBounds(cursor)) {
+    return;
+  }
+
+  UpdateRevealForPoint(cursor, kRevealTriggerThickness, /*immediate=*/true);
 }
 
 void ZenModeController::UpdateRevealForPoint(const gfx::Point& point,
@@ -400,53 +418,53 @@ void ZenModeController::UpdateRevealForPoint(const gfx::Point& point,
   const bool in_side_chrome = IsPointInSideChromeBounds(point);
   const bool moving_out_through_side_gap =
       previous_cursor && IsLeavingSideGap(*previous_cursor, point);
-  const bool reveal_side = !reveal_top && !moving_out_through_side_gap &&
-                           (in_side_trigger || in_side_chrome);
-
-  // Defer the collapse briefly so quick excursions don't cause the
-  // chrome to snap closed.
-  if (!reveal_top && !reveal_side) {
-    reveal_delay_timer_.Stop();
-    StartCollapseTimer(kHoverExitGracePeriod);
-    return;
+  if (moving_out_through_side_gap) {
+    suppress_side_reveal_from_gap_ = true;
+  } else if (suppress_side_reveal_from_gap_) {
+    const bool moving_inward =
+        previous_cursor &&
+        (IsSidebarOnRight() ? point.x() < previous_cursor->x()
+                            : point.x() > previous_cursor->x());
+    if (!in_side_trigger && !in_side_chrome) {
+      suppress_side_reveal_from_gap_ = false;
+    } else if (moving_inward &&
+               ((!side_chrome_animation_.IsShowing() &&
+                 GetSideChromeRevealRatio() == 0.f) ||
+                (!in_side_trigger && IsPointInActualSideChromeBounds(point)))) {
+      suppress_side_reveal_from_gap_ = false;
+    }
   }
+  const bool wants_side = !reveal_top && !suppress_side_reveal_from_gap_ &&
+                          (in_side_trigger || in_side_chrome);
 
-  cursor_exit_timer_.Stop();
-
-  // Require a brief hover dwell before popping hidden chrome out so fast
-  // cursor swipes across monitors don't accidentally reveal the sidebar/bar.
-  const bool wants_new_top = reveal_top && !top_chrome_animation_.IsShowing();
-  const bool wants_new_side =
-      reveal_side && !side_chrome_animation_.IsShowing();
-  if (!immediate && (wants_new_top || wants_new_side)) {
-    if (!reveal_delay_timer_.IsRunning()) {
-      reveal_delay_timer_.Start(
-          FROM_HERE, kRevealHoverDelay,
-          base::BindOnce(&ZenModeController::OnHoverRevealDelayElapsed,
+  // Require a brief stationary dwell inside the edge trigger before revealing
+  // the hidden sidebar so casual swipes across the left/right edge don't open
+  // it unexpectedly.
+  if (wants_side && !side_chrome_animation_.IsShowing() &&
+      !IsSideChromePinned() && !immediate) {
+    if (!in_side_trigger) {
+      CancelPendingSideReveal();
+      UpdateReveal(reveal_top, /*reveal_side=*/false);
+      return;
+    }
+    const bool moved_past_dwell_radius =
+        !side_dwell_anchor_ ||
+        std::abs(point.y() - side_dwell_anchor_->y()) >
+            kSideDwellMaxMovementPx ||
+        std::abs(point.x() - side_dwell_anchor_->x()) > kSideDwellMaxMovementPx;
+    if (!side_reveal_delay_timer_.IsRunning() || moved_past_dwell_radius) {
+      side_dwell_anchor_ = point;
+      side_reveal_delay_timer_.Start(
+          FROM_HERE, kSideRevealDwellDelay,
+          base::BindOnce(&ZenModeController::OnSideRevealDelayElapsed,
                          base::Unretained(this)));
     }
+    UpdateReveal(reveal_top, /*reveal_side=*/false);
     return;
   }
 
-  reveal_delay_timer_.Stop();
-  UpdateReveal(reveal_top, reveal_side);
-}
-
-void ZenModeController::OnHoverRevealDelayElapsed() {
-  if (!enabled_ || reveal_paused_) {
-    return;
-  }
-
-  gfx::Point cursor;
-  gfx::Rect hover_bounds = view_->GetLocalBounds();
-  hover_bounds.Outset(gfx::Outsets::VH(0, kRevealTriggerThickness));
-  if (!GetCursorLocationInBrowserView(&cursor) ||
-      !hover_bounds.Contains(cursor)) {
-    last_cursor_.reset();
-    return;
-  }
-
-  UpdateRevealForPoint(cursor, kRevealTriggerThickness, /*immediate=*/true);
+  CancelPendingSideReveal();
+  UpdateReveal(reveal_top, wants_side);
 }
 
 void ZenModeController::UpdateRevealForDrag(const gfx::Point& point) {
@@ -469,8 +487,10 @@ void ZenModeController::OnDragExited() {
     return;
   }
 
+  CancelPendingSideReveal();
   last_cursor_.reset();
-  StartCollapseTimer(kCursorExitGracePeriod);
+  suppress_side_reveal_from_gap_ = false;
+  UpdateReveal(/*reveal_top=*/false, /*reveal_side=*/false);
 }
 
 void ZenModeController::OnTabDragLeft() {
@@ -478,8 +498,10 @@ void ZenModeController::OnTabDragLeft() {
     return;
   }
 
+  CancelPendingSideReveal();
   last_cursor_.reset();
-  StartCollapseTimer(kCursorExitGracePeriod);
+  suppress_side_reveal_from_gap_ = false;
+  UpdateReveal(/*reveal_top=*/false, /*reveal_side=*/false);
 }
 
 void ZenModeController::OnTabDragStateChanged() {
@@ -576,7 +598,6 @@ void ZenModeController::RevealTopChromeImmediately() {
     return;
   }
 
-  reveal_delay_timer_.Stop();
   top_chrome_animation_.Reset(1);
   UpdateTopChromeLayout();
   view_->DeprecatedLayoutImmediately();
@@ -616,20 +637,23 @@ void ZenModeController::UpdateCollapseButtonVisibility() {
 
 bool ZenModeController::IsPointInTopTrigger(const gfx::Point& point,
                                             int thickness) const {
-  return point.y() >= 0 && point.y() < thickness;
+  return point.x() >= 0 && point.x() < view_->width() && point.y() >= 0 &&
+         point.y() < thickness;
 }
 
 bool ZenModeController::IsPointInSideTrigger(const gfx::Point& point,
                                              int thickness) const {
-  if (!view_->ShouldDrawVerticalTabStrip()) {
+  if (!view_->ShouldDrawVerticalTabStrip() || point.y() < 0 ||
+      point.y() >= view_->height()) {
     return false;
   }
 
   if (IsSidebarOnRight()) {
-    return point.x() >= view_->width() - thickness;
+    return point.x() >= 0 && point.x() >= view_->width() - thickness &&
+           point.x() < view_->width();
   }
 
-  return point.x() < thickness;
+  return point.x() >= 0 && point.x() < thickness;
 }
 
 bool ZenModeController::IsSidebarOnRight() const {
@@ -720,7 +744,8 @@ void ZenModeController::AppMenuClosed() {
 
 bool ZenModeController::IsPointInTopChromeBounds(
     const gfx::Point& point) const {
-  if (!view_->top_container() || !view_->top_container()->parent()) {
+  if (!view_->top_container() || !view_->top_container()->GetVisible() ||
+      !view_->top_container()->parent()) {
     return false;
   }
 
@@ -740,6 +765,7 @@ bool ZenModeController::IsPointInTopChromeBounds(
 bool ZenModeController::IsPointInSideChromeBounds(
     const gfx::Point& point) const {
   if (!view_->vertical_tab_strip_region_view_ ||
+      !view_->vertical_tab_strip_region_view_->GetVisible() ||
       !view_->vertical_tab_strip_region_view_->parent()) {
     return false;
   }
@@ -748,6 +774,20 @@ bool ZenModeController::IsPointInSideChromeBounds(
       view_->vertical_tab_strip_region_view_->parent(), &view_.get(),
       view_->vertical_tab_strip_region_view_->GetMirroredBounds());
   bounds.Outset(gfx::Outsets::VH(kChromeHoverLeeway, kChromeHoverLeeway));
+  return bounds.Contains(point);
+}
+
+bool ZenModeController::IsPointInActualSideChromeBounds(
+    const gfx::Point& point) const {
+  if (!view_->vertical_tab_strip_region_view_ ||
+      !view_->vertical_tab_strip_region_view_->GetVisible() ||
+      !view_->vertical_tab_strip_region_view_->parent()) {
+    return false;
+  }
+
+  const gfx::Rect bounds = views::View::ConvertRectToTarget(
+      view_->vertical_tab_strip_region_view_->parent(), &view_.get(),
+      view_->vertical_tab_strip_region_view_->GetMirroredBounds());
   return bounds.Contains(point);
 }
 
@@ -765,8 +805,8 @@ void ZenModeController::OnEvent(const ui::Event& event) {
     return;
   }
 
-  // Mouse exit events can also come from internal view transitions. Only use
-  // the longer window-exit grace period after confirming the cursor left the
+  // Mouse exit events can also come from internal view transitions. Only
+  // collapse immediately as a window exit after confirming the cursor left the
   // BrowserView bounds.
   if (event.type() == ui::EventType::kMouseExited) {
     gfx::Point cursor;
@@ -775,9 +815,10 @@ void ZenModeController::OnEvent(const ui::Event& event) {
       UpdateRevealFromCursor();
       return;
     }
-    reveal_delay_timer_.Stop();
+    CancelPendingSideReveal();
     last_cursor_.reset();
-    StartCollapseTimer(kCursorExitGracePeriod);
+    suppress_side_reveal_from_gap_ = false;
+    UpdateReveal(/*reveal_top=*/false, /*reveal_side=*/false);
     return;
   }
 
@@ -809,7 +850,9 @@ void ZenModeController::OnWebContentsDragUpdate(const gfx::PointF& point) {
        IsPointInTopTrigger(point_in_view, kDragRevealTriggerThickness))) {
     UpdateRevealForDrag(point_in_view);
   } else if (enabled_) {
-    StartCollapseTimer(kHoverExitGracePeriod);
+    CancelPendingSideReveal();
+    suppress_side_reveal_from_gap_ = false;
+    UpdateReveal(/*reveal_top=*/false, /*reveal_side=*/false);
   }
 }
 

@@ -498,3 +498,5 @@ helium/windows/updater/update-notifications.patch
 
 heliumplus/disable-status-bubble.patch
 heliumplus/ram-optimizations.patch
+heliumplus/omnibox-most-visited-on-focus.patch
+heliumplus/grounded-zen-sidebar.patch
