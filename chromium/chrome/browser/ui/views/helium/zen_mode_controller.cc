@@ -37,12 +37,12 @@
 #endif
 
 namespace {
-constexpr int kRevealTriggerThickness = 4;
+constexpr int kRevealTriggerThickness = 6;
 constexpr int kDragRevealTriggerThickness = 16;
 constexpr int kChromeHoverLeeway = 8;
-constexpr int kSideDwellMaxMovementPx = 24;
-constexpr base::TimeDelta kRevealAnimationDuration = base::Milliseconds(200);
-constexpr base::TimeDelta kSideRevealDwellDelay = base::Milliseconds(160);
+constexpr int kSideDwellMaxMovementPx = 40;
+constexpr base::TimeDelta kRevealAnimationDuration = base::Milliseconds(110);
+constexpr base::TimeDelta kSideRevealDwellDelay = base::Milliseconds(55);
 
 }  // namespace
 
