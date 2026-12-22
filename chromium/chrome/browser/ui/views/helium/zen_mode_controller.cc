@@ -37,12 +37,12 @@
 #endif
 
 namespace {
-constexpr int kRevealTriggerThickness = 6;
+constexpr int kRevealTriggerThickness = 4;
 constexpr int kDragRevealTriggerThickness = 16;
 constexpr int kChromeHoverLeeway = 8;
 constexpr int kSideDwellMaxMovementPx = 40;
-constexpr base::TimeDelta kRevealAnimationDuration = base::Milliseconds(110);
-constexpr base::TimeDelta kSideRevealDwellDelay = base::Milliseconds(55);
+constexpr base::TimeDelta kRevealAnimationDuration = base::Milliseconds(120);
+constexpr base::TimeDelta kSideRevealDwellDelay = base::Milliseconds(0);
 
 }  // namespace
 
@@ -415,7 +415,15 @@ void ZenModeController::UpdateRevealForPoint(const gfx::Point& point,
   // Top bar takes precedence: don't reveal side chrome when the cursor
   // is in the top trigger zone or over the revealed top chrome.
   const bool in_side_trigger = IsPointInSideTrigger(point, trigger_thickness);
-  const bool in_side_chrome = IsPointInSideChromeBounds(point);
+  // While the sidebar is still sliding in, require the cursor to stay strictly
+  // on the edge trigger or inside the actual visible panel (zero leeway) so
+  // moving off it immediately stops and retracts the animation (Zen behavior).
+  const bool opening_side =
+      side_chrome_animation_.is_animating() &&
+      side_chrome_animation_.IsShowing() && !IsSideChromePinned();
+  const bool in_side_chrome = opening_side
+                                  ? IsPointInActualSideChromeBounds(point)
+                                  : IsPointInSideChromeBounds(point);
   const bool moving_out_through_side_gap =
       previous_cursor && IsLeavingSideGap(*previous_cursor, point);
   if (moving_out_through_side_gap) {
@@ -437,11 +445,11 @@ void ZenModeController::UpdateRevealForPoint(const gfx::Point& point,
   const bool wants_side = !reveal_top && !suppress_side_reveal_from_gap_ &&
                           (in_side_trigger || in_side_chrome);
 
-  // Require a brief stationary dwell inside the edge trigger before revealing
-  // the hidden sidebar so casual swipes across the left/right edge don't open
-  // it unexpectedly.
-  if (wants_side && !side_chrome_animation_.IsShowing() &&
-      !IsSideChromePinned() && !immediate) {
+  // Zen-style instant reveal: when dwell is 0ms, open immediately on edge
+  // touch and cancel/retract the instant the cursor moves off.
+  if (!kSideRevealDwellDelay.is_zero() && wants_side &&
+      !side_chrome_animation_.IsShowing() && !IsSideChromePinned() &&
+      !immediate) {
     if (!in_side_trigger) {
       CancelPendingSideReveal();
       UpdateReveal(reveal_top, /*reveal_side=*/false);
